@@ -24,9 +24,13 @@ from mittal_customization.tally.config import (
 
 
 def setup_tally_reporting(company=None):
-	"""Rebuild the Tally Account Groups from the chart of accounts and tag every ledger.
+	"""Rebuild the Tally Account Groups from the chart of accounts and tag every ledger,
+	then rebuild the statements that are printed from them.
 
-	Safe to run repeatedly; it is called on every migrate.
+	Safe to run repeatedly; it is called on every migrate. The statements are rebuilt in
+	the same breath on purpose: a group this run removes or moves to another block would
+	otherwise leave a line behind on every template that names it, which reads as a
+	missing or misplaced figure long after the chart of accounts changed.
 	"""
 	if not frappe.db.table_exists("Tally Account Group"):
 		return
@@ -39,7 +43,24 @@ def setup_tally_reporting(company=None):
 
 	frappe.db.commit()
 
-	return {"groups": len(lines), "accounts_tagged": tagged, "groups_removed": removed}
+	built = rebuild_statements()
+
+	return {
+		"groups": len(lines),
+		"accounts_tagged": tagged,
+		"groups_removed": removed,
+		"templates": built,
+	}
+
+
+def rebuild_statements():
+	"""Rewrite the Tally format statements from the groups just derived."""
+	if not frappe.db.table_exists("Financial Report Template"):
+		return []
+
+	from mittal_customization.tally.template import build_templates
+
+	return build_templates().get("templates") or []
 
 
 def ensure_custom_fields():

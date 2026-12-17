@@ -138,8 +138,14 @@ doctype_js = {
 
 # The Tally Account Groups are derived from the chart of accounts, so they are rebuilt
 # on every migrate. A ledger added or re-parented since the last one is picked up, which
-# a once-only patch cannot do. The statement templates are not rebuilt here, so edits
-# made to them in the desk survive a migrate.
+# a once-only patch cannot do. The statements printed from those groups are rebuilt in
+# the same step: a group that moves to another block, or goes away with the ledger that
+# carried it, would otherwise leave a stale line behind on every template that names it.
+# That line reads as a missing or misplaced figure long after the chart of accounts was
+# changed, which is how the figures came adrift in December 2026.
+#
+# The trade is that an edit made to a statement in the desk does not survive a migrate.
+# Change tally/config.py or tally/template.py instead, so the change is in the app.
 after_migrate = ["mittal_customization.tally.setup.setup_tally_reporting"]
 
 override_doctype_class = {

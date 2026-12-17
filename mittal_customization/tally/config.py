@@ -58,6 +58,11 @@ BLOCK_ORDER = {
 	],
 }
 
+# The group that carries cost of goods sold. Stock is on perpetual inventory, so this is
+# the consumption posted by each sale; there is no purchase ledger to print. The Tally
+# trading account derives purchases from it instead -- see tally/stock_rows.py.
+COGS_GROUP = "Stock Expenses"
+
 # The profit and loss statement is printed in two halves. These blocks make up the
 # trading account, which closes at Gross Profit; everything else falls below it and
 # closes at Nett Profit.
