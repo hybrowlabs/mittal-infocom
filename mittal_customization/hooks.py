@@ -148,6 +148,11 @@ doctype_js = {
 # Change tally/config.py or tally/template.py instead, so the change is in the app.
 after_migrate = ["mittal_customization.tally.setup.setup_tally_reporting"]
 
+# Serial valuation has to agree in the desk and in a repost worker, so the voucher type
+# aware lookup is put in place for both. See overrides/serial_valuation.py.
+before_request = ["mittal_customization.overrides.serial_valuation.apply_patch"]
+before_job = ["mittal_customization.overrides.serial_valuation.apply_patch"]
+
 override_doctype_class = {
 	"Serial and Batch Bundle": "mittal_customization.overrides.serial_and_batch_bundle.CustomSerialandBatchBundle"
 }
