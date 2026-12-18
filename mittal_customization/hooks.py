@@ -153,6 +153,15 @@ after_migrate = ["mittal_customization.tally.setup.setup_tally_reporting"]
 before_request = ["mittal_customization.overrides.serial_valuation.apply_patch"]
 before_job = ["mittal_customization.overrides.serial_valuation.apply_patch"]
 
+# A ledger opened between two migrates would otherwise carry no Tally group and fall
+# outside every block on the statements, while the standard reports still count it.
+doc_events = {
+	"Account": {
+		"after_insert": "mittal_customization.tally.setup.tag_account",
+		"on_update": "mittal_customization.tally.setup.tag_account_on_update",
+	}
+}
+
 override_doctype_class = {
 	"Serial and Batch Bundle": "mittal_customization.overrides.serial_and_batch_bundle.CustomSerialandBatchBundle"
 }

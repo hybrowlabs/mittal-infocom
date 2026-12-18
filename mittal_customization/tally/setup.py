@@ -23,7 +23,7 @@ from mittal_customization.tally.config import (
 )
 
 
-def setup_tally_reporting(company=None):
+def setup_tally_reporting(company=None, commit=True):
 	"""Rebuild the Tally Account Groups from the chart of accounts and tag every ledger,
 	then rebuild the statements that are printed from them.
 
@@ -41,9 +41,11 @@ def setup_tally_reporting(company=None):
 	tagged = tag_accounts(lines)
 	removed = remove_orphan_groups(lines)
 
-	frappe.db.commit()
+	# not while a document is mid-save: that would commit the caller's transaction too
+	if commit:
+		frappe.db.commit()
 
-	built = rebuild_statements()
+	built = rebuild_statements(commit=commit)
 
 	return {
 		"groups": len(lines),
@@ -53,14 +55,50 @@ def setup_tally_reporting(company=None):
 	}
 
 
-def rebuild_statements():
+def rebuild_statements(commit=True):
 	"""Rewrite the Tally format statements from the groups just derived."""
 	if not frappe.db.table_exists("Financial Report Template"):
 		return []
 
 	from mittal_customization.tally.template import build_templates
 
-	return build_templates().get("templates") or []
+	return build_templates(commit=commit).get("templates") or []
+
+
+def tag_account(doc, method=None):
+	"""Give a ledger its Tally group as it is created or re-parented.
+
+	setup_tally_reporting only runs on migrate. A ledger opened between migrates would
+	carry no group, so it falls outside every block on the Tally statements while the
+	standard reports still count it, and the two disagree by that ledger's movement
+	with nothing on the statement to show why. Bank Charges IDFC was opened on
+	18 December 2026 and took Rs 2,000 straight out of the Tally profit that way.
+
+	Group ledgers and ledgers outside the four sides have nothing to tag. Nothing here
+	is allowed to raise: a statement line is not worth failing a chart of accounts edit
+	for, so a failure is logged and the migrate picks the ledger up later.
+	"""
+	if doc.get("is_group") or doc.get("root_type") not in SIDE_BY_ROOT_TYPE:
+		return
+
+	if not frappe.db.table_exists("Tally Account Group"):
+		return
+
+	try:
+		setup_tally_reporting(company=doc.get("company"), commit=False)
+	except Exception:
+		frappe.log_error(title=f"Tally group not derived for {doc.name}")
+
+
+def tag_account_on_update(doc, method=None):
+	"""Only when the ledger has moved in the tree or has no group yet."""
+	if doc.get("is_group") or doc.get("root_type") not in SIDE_BY_ROOT_TYPE:
+		return
+
+	if doc.get("tally_group") and not doc.has_value_changed("parent_account"):
+		return
+
+	tag_account(doc, method)
 
 
 def ensure_custom_fields():
