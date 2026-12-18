@@ -19,6 +19,10 @@ from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle impor
 from frappe import _, bold
 from frappe.utils import cint, flt, now, nowtime, parse_json
 
+# serial valuation has to be voucher type aware wherever a bundle is touched, which
+# includes bench console and bench execute; importing it applies it
+from mittal_customization.overrides import serial_valuation  # noqa: F401
+
 
 class CustomSerialandBatchBundle(SerialandBatchBundle):
 	def validate_serial_nos_inventory(self):
