@@ -266,24 +266,21 @@ def build_profit_and_loss_template(name=PROFIT_AND_LOSS_TEMPLATE, stock_display=
 	"""The Tally profit and loss account: a trading half that closes at Gross Profit,
 	and a second half below it that closes at Nett Profit.
 
-	The chart of accounts is kept on perpetual inventory, so cost of goods sold is
-	posted as it happens and there is no purchase ledger to read. With stock_display
-	the trading account is still printed the way Tally prints it -- opening stock and
-	purchases on the debit side, closing stock on the credit side below Direct Income.
-	Purchases are derived from the inventory identity and the cost of goods sold group
-	is left out of Direct Expenses, so the figure is not counted twice. Gross profit is
-	unchanged either way and both columns add to the same total.
+	With stock_display the same statement also carries Opening Stock on the debit side
+	and Closing Stock on the credit side, below Direct Income.
+
+	Those two are notes beside the account, not part of it. The chart of accounts is on
+	perpetual inventory, so the cost of goods sold is already posted against each sale
+	and sits inside Direct Expenses; adding opening and closing stock to the arithmetic
+	as well would count the same stock twice. They are therefore left out of the totals
+	and out of gross and nett profit, which keeps every line of this statement equal to
+	the same line of the standard report -- which is how the two are read side by side.
 	"""
 	builder = RowBuilder()
 	plan = get_plan(builder, stock_display)
 
 	trading = {side: [b["code"] for b in blocks if b["trading"]] for side, blocks in plan.items()}
 	below = {side: [b["code"] for b in blocks if not b["trading"]] for side, blocks in plan.items()}
-
-	if stock_display:
-		# the stock lines are part of the trading account, not a note beside it
-		trading["Expenses"] = [OPENING_STOCK_CODE, PURCHASES_CODE] + trading["Expenses"]
-		trading["Income"] = trading["Income"] + [CLOSING_STOCK_CODE]
 
 	# a row is stored under its reference code with its sign already reversed, so both
 	# sides read as positive here and the formulas are plain arithmetic
@@ -299,7 +296,6 @@ def build_profit_and_loss_template(name=PROFIT_AND_LOSS_TEMPLATE, stock_display=
 
 		if stock_display and side == "Expenses":
 			stock_row(builder, OPENING_STOCK_CODE, _("Opening Stock"), OPENING_STOCK_API)
-			stock_row(builder, PURCHASES_CODE, _("Purchase Accounts"), PURCHASES_API)
 			builder.blank()
 
 		emit_blocks(builder, plan[side], side, trading_half=True, stock_display=stock_display)
@@ -467,13 +463,9 @@ def get_plan(builder, stock_display=False):
 		for account in sorted(blocks, key=rank):
 			# the derived purchases line already carries the cost of goods sold, so the
 			# ledgers behind it are left out rather than counted a second time
+			# nothing is held back: every line of this statement has to equal the
+			# same line of the standard report
 			skip = set()
-			if stock_display:
-				skip = {
-					child.name
-					for child in children.get(account.name, [])
-					if child.account_name == COGS_GROUP
-				}
 
 			plan[side].append(
 				{
