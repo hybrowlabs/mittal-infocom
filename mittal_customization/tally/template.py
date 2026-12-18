@@ -320,14 +320,20 @@ def build_profit_and_loss_template(name=PROFIT_AND_LOSS_TEMPLATE, stock_display=
 			subtotal = total_of(trading["Income"])
 
 		builder.blank()
-		builder.add(
-			"Calculated Amount",
-			reference_code=f"{SIDE_PREFIX[side]}_TRADING_TOTAL",
-			display_name="",
-			indentation_level=0,
-			calculation_formula=subtotal,
-			fieldtype="Currency",
-		)
+
+		# The stock display statement carries opening and closing stock as notes, so a
+		# subtotal that leaves them out sits under a column whose printed lines add to
+		# more than it does, and reads as a mistake. The standard report has no such
+		# line either, and this statement is read against it.
+		if not stock_display:
+			builder.add(
+				"Calculated Amount",
+				reference_code=f"{SIDE_PREFIX[side]}_TRADING_TOTAL",
+				display_name="",
+				indentation_level=0,
+				calculation_formula=subtotal,
+				fieldtype="Currency",
+			)
 
 	builder.add("Section Break")
 
