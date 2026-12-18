@@ -45,7 +45,7 @@ SIDE_PREFIX = {"Liabilities": "L", "Assets": "A", "Expenses": "E", "Income": "I"
 PROFIT_AND_LOSS_BLOCK = "Profit & Loss A/c"
 
 
-def build_templates():
+def build_templates(commit=True):
 	names = [
 		BALANCE_SHEET_TEMPLATE,
 		STOCK_FIX_BALANCE_SHEET_TEMPLATE,
@@ -58,7 +58,9 @@ def build_templates():
 	build_profit_and_loss_template(PROFIT_AND_LOSS_TEMPLATE)
 	build_profit_and_loss_template(STOCK_DISPLAY_TEMPLATE, stock_display=True)
 
-	frappe.db.commit()
+	# not while a document is mid-save: that would commit the caller's transaction too
+	if commit:
+		frappe.db.commit()
 
 	return {"templates": names}
 
@@ -90,7 +92,9 @@ class RowBuilder:
 
 	def code(self, prefix, name):
 		base = f"{prefix}_{frappe.scrub(name)}".upper()
-		base = "".join(c if c.isalnum() or c == "_" else "_" for c in base)[:60]
+		# ascii only: a reference code is matched against [A-Za-z0-9_-], and a ledger
+		# name carrying a letter such as N-tilde passes isalnum() but fails that
+		base = "".join(c if (c.isascii() and c.isalnum()) or c == "_" else "_" for c in base)[:60]
 
 		code = base
 		suffix = 2
@@ -163,35 +167,33 @@ def build_balance_sheet_template(name=BALANCE_SHEET_TEMPLATE):
 def build_side(builder, side):
 	"""Emit one panel and return the reference codes that make up its total."""
 	prefix = SIDE_PREFIX[side]
-	root_type = SIDE_ROOT_TYPE[side]
 	reverse = 1 if side == "Liabilities" else 0
 	block_codes = []
+	blocks, children = get_account_tree(side)
+	order = BLOCK_ORDER.get(side) or []
 
-	for block, groups in get_groups(side):
-		if block == PROFIT_AND_LOSS_BLOCK:
+	def rank(account, order=order):
+		name = account.account_name
+		return (order.index(name) if name in order else len(order), name)
+
+	for account in sorted(blocks, key=rank):
+		if account.account_name == PROFIT_AND_LOSS_BLOCK:
 			continue
 
-		block_code = builder.code(f"{prefix}_BLK", block)
+		block_code = builder.code(f"{prefix}_BLK", account.account_name)
 		block_codes.append(block_code)
 
 		builder.account_row(
 			block_code,
-			block,
-			{"and": [["tally_block", "=", block], ["root_type", "=", root_type]]},
+			account.account_name,
+			subtree_filter(account),
 			indent=0,
 			bold=1,
 			reverse=reverse,
 		)
 
-		for group in groups:
-			builder.account_row(
-				builder.code(prefix, group.name),
-				group.display_label or group.name,
-				["tally_group", "=", group.name],
-				indent=1,
-				italic=1,
-				reverse=reverse,
-			)
+		for child in children.get(account.name, []):
+			emit_subtree(builder, child, children, side, 1, reverse, set())
 
 		builder.blank()
 
@@ -380,6 +382,70 @@ def build_profit_and_loss_template(name=PROFIT_AND_LOSS_TEMPLATE, stock_display=
 	save_template(name, "Profit and Loss Statement", builder.rows)
 
 
+def get_account_tree(side):
+	"""The real chart of accounts for one side, as the standard reports show it.
+
+	The statements print this tree rather than a grouping of their own, so that a line
+	on the Tally format and the same line on the standard report carry the same figure
+	and open to the same thing when the two are read side by side.
+	"""
+	root_type = SIDE_ROOT_TYPE[side]
+	accounts = frappe.get_all(
+		"Account",
+		filters={"root_type": root_type},
+		fields=["name", "account_name", "parent_account", "is_group", "lft", "rgt"],
+		order_by="lft asc",
+	)
+
+	names = {a.name for a in accounts}
+	children = {}
+	roots = []
+
+	for account in accounts:
+		if account.parent_account in names:
+			children.setdefault(account.parent_account, []).append(account)
+		else:
+			roots.append(account)
+
+	# the blocks are what sits directly under the root, as Tally prints them
+	blocks = []
+	for root in roots:
+		blocks.extend(children.get(root.name, []))
+
+	return blocks, children
+
+
+def subtree_filter(account):
+	"""A group stands for everything beneath it; a ledger stands for itself.
+
+	Both are addressed by the nested set bounds rather than by name, because the filter
+	is only allowed to name a field of the Account form and "name" is not one.
+	"""
+	if account.is_group:
+		return {"and": [["lft", ">", account.lft], ["rgt", "<", account.rgt]]}
+
+	return {"and": [["lft", ">=", account.lft], ["rgt", "<=", account.rgt]]}
+
+
+def emit_subtree(builder, account, children, side, depth, reverse, skip):
+	"""Print a node and everything under it, at the indentation of the real tree."""
+	if account.name in skip:
+		return
+
+	builder.account_row(
+		builder.code(SIDE_PREFIX[side], account.account_name),
+		account.account_name,
+		subtree_filter(account),
+		indent=depth,
+		italic=1,
+		reverse=reverse,
+		balance_type=PERIOD_MOVEMENT if side in ("Expenses", "Income") else CLOSING_BALANCE,
+	)
+
+	for child in children.get(account.name, []):
+		emit_subtree(builder, child, children, side, depth + 1, reverse, skip)
+
+
 def get_plan(builder, stock_display=False):
 	"""Reference codes for every block, worked out before any row is written so that a
 	total on one side can refer to a block on the other."""
@@ -391,21 +457,32 @@ def get_plan(builder, stock_display=False):
 
 	for side in ("Expenses", "Income"):
 		plan[side] = []
+		blocks, children = get_account_tree(side)
+		order = BLOCK_ORDER.get(side) or []
 
-		for block, groups in get_groups(side):
+		def rank(account, order=order):
+			name = account.account_name
+			return (order.index(name) if name in order else len(order), name)
+
+		for account in sorted(blocks, key=rank):
 			# the derived purchases line already carries the cost of goods sold, so the
-			# group behind it is left out rather than counted a second time
-			excluded = [
-				group.name for group in groups if stock_display and group.name == COGS_GROUP
-			]
+			# ledgers behind it are left out rather than counted a second time
+			skip = set()
+			if stock_display:
+				skip = {
+					child.name
+					for child in children.get(account.name, [])
+					if child.account_name == COGS_GROUP
+				}
 
 			plan[side].append(
 				{
-					"block": block,
-					"groups": [group for group in groups if group.name not in excluded],
-					"excluded": excluded,
-					"code": builder.code(f"{SIDE_PREFIX[side]}_BLK", block),
-					"trading": block in TRADING_BLOCKS.get(side, ()),
+					"block": account.account_name,
+					"account": account,
+					"children": children,
+					"skip": skip,
+					"code": builder.code(f"{SIDE_PREFIX[side]}_BLK", account.account_name),
+					"trading": account.account_name in TRADING_BLOCKS.get(side, ()),
 				}
 			)
 
@@ -432,16 +509,16 @@ def stock_row(builder, code, label, api_path):
 
 
 def emit_blocks(builder, blocks, side, trading_half, stock_display=False):
-	root_type = SIDE_ROOT_TYPE[side]
 	reverse = 1 if side == "Income" else 0
 
 	for entry in blocks:
 		if entry["trading"] != trading_half:
 			continue
 
-		conditions = [["tally_block", "=", entry["block"]], ["root_type", "=", root_type]]
-		for group in entry["excluded"]:
-			conditions.append(["tally_group", "!=", group])
+		account = entry["account"]
+		conditions = [["lft", ">", account.lft], ["rgt", "<", account.rgt]]
+		if entry["skip"]:
+			conditions.append(["tally_group", "!=", COGS_GROUP])
 
 		builder.account_row(
 			entry["code"],
@@ -453,16 +530,8 @@ def emit_blocks(builder, blocks, side, trading_half, stock_display=False):
 			balance_type=PERIOD_MOVEMENT,
 		)
 
-		for group in entry["groups"]:
-			builder.account_row(
-				builder.code(SIDE_PREFIX[side], group.name),
-				group.display_label or group.name,
-				["tally_group", "=", group.name],
-				indent=1,
-				italic=1,
-				reverse=reverse,
-				balance_type=PERIOD_MOVEMENT,
-			)
+		for child in entry["children"].get(account.name, []):
+			emit_subtree(builder, child, entry["children"], side, 1, reverse, entry["skip"])
 
 		builder.blank()
 

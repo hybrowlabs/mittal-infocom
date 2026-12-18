@@ -26,6 +26,11 @@ BLOCK_OVERRIDES = {
 	"Loans (Liabilities)": "Loans (Liability)",
 	"Branch/Divisions": "Branch / Divisions",
 	"Branch/Divisions Goa": "Branch / Divisions",
+	# The chart of accounts files sixteen expense categories under one "Other Expenses"
+	# group. Taken at face value the whole lot prints as a single line, hiding
+	# Travelling & Conveyance, Office Rent, Insurance and the rest, so lift it out and
+	# let those categories be the lines, which is how Tally prints them.
+	"Other Expenses": "Other Expenses",
 }
 
 # Order the blocks are printed in, per side. Blocks not listed follow, alphabetically.
